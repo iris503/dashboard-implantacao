@@ -175,6 +175,24 @@ tbody td{padding:0.75rem 1rem;color:var(--color-gray-300)}
 .capbar-legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--glass-border);font-size:0.75rem;color:var(--color-gray-400)}
 .lg-dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
 @media(max-width:760px){.capbar-row{grid-template-columns:1fr;gap:4px}.capbar-meta{text-align:left}.dem-row{grid-template-columns:70px 1fr 50px}.dem-prazo{display:none}}
+/* ─── Aba Clientes Novos ─── */
+.cn-filter{display:flex;flex-wrap:wrap;gap:0.5rem;margin-bottom:1.5rem}
+.cn-pill{background:var(--glass-bg);border:1px solid var(--glass-border);color:var(--color-gray-300);padding:0.4rem 0.85rem;border-radius:999px;font-family:var(--font-family);font-size:0.72rem;font-weight:600;cursor:pointer;transition:all var(--transition-base)}
+.cn-pill:hover{border-color:var(--color-blue-400)}
+.cn-pill.active{background:rgba(37,99,235,0.25);border-color:var(--color-blue-400);color:var(--color-white)}
+.cn-pill b{color:var(--color-cyan-400);margin-left:4px}
+.cn-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem;align-items:start}
+.cn-col{background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:var(--radius-xl);padding:0.85rem}
+.cn-col-h{display:flex;justify-content:space-between;align-items:center;font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.75rem;padding:0 0.25rem}
+.cn-col-count{font-size:1.1rem;font-weight:800}
+.cn-card{background:rgba(255,255,255,0.03);border:1px solid var(--glass-border);border-left:3px solid var(--cn-accent,var(--color-blue-400));border-radius:10px;padding:0.65rem 0.75rem;margin-bottom:0.5rem}
+.cn-card:hover{border-color:var(--glass-border-hover)}
+.cn-top{display:flex;justify-content:space-between;gap:0.5rem;align-items:flex-start}
+.cn-name{font-size:0.8rem;font-weight:700;line-height:1.25}
+.cn-key{font-family:monospace;font-size:0.6rem;color:var(--color-blue-400);text-decoration:none;white-space:nowrap}
+.cn-impl{font-size:0.7rem;color:var(--color-gray-300);margin-top:0.3rem}
+.cn-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:0.45rem;font-size:0.65rem;color:var(--color-gray-400)}
+.cn-empty{font-size:0.7rem;color:var(--color-gray-500);padding:0.5rem 0.25rem}
 </style>
 </head>
 <body>
@@ -206,6 +224,7 @@ tbody td{padding:0.75rem 1rem;color:var(--color-gray-300)}
   <button class="tab" data-tab="backlog">Backlog Detalhado</button>
   <button class="tab" data-tab="capacity">Capacity</button>
   <button class="tab" data-tab="tempomodulos">Tempo Módulos</button>
+  <button class="tab" data-tab="clientesnovos">Clientes Novos</button>
 </div>
 
 <!-- TAB: RESUMO -->
@@ -256,6 +275,14 @@ tbody td{padding:0.75rem 1rem;color:var(--color-gray-300)}
   <div id="capacityBars"></div>
   <div class="section-header" style="margin-top:2rem"><div class="section-number">Detalhe</div><h2>Capacity por Implantador</h2></div>
   <div id="capacityTable"></div>
+</div>
+
+<!-- TAB: CLIENTES NOVOS -->
+<div class="tab-panel" id="panel-clientesnovos">
+  <div class="kpi-grid" id="cnKpis"></div>
+  <div class="section-header"><div class="section-number">Implantador</div><h2>Clientes Novos em Implantação</h2></div>
+  <div class="cn-filter" id="cnFilter"></div>
+  <div class="cn-board" id="cnBoard"></div>
 </div>
 
 <!-- TAB: TEMPO MÓDULOS -->
@@ -358,6 +385,7 @@ function renderAll() {
   renderCapacityBars();
   renderCapacityTable();
   renderTempoModulos();
+  try { renderClientesNovos(); } catch (e) { console.error('Clientes Novos:', e); }
 }
 
 // ─── Sugestão Implantador ──────────────────────
@@ -892,6 +920,77 @@ document.getElementById('loadingState').style.display = 'block';
 loadData();
 // Auto-refresh every 5 minutes on the frontend
 setInterval(loadData, 300000);
+
+// ─── Aba Clientes Novos (isolada: só lê DATA.backlogNovo) ───
+let CN_FILTER = 'Todos';
+function cnEsc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function cnNome(summary) {
+  let n = String(summary || '').trim();
+  n = n.replace(/\s*-?\s*(Implementation|Implanta[cç][aã]o)\b.*$/i, '');
+  n = n.replace(/\s*-?\s*\b(Small|Medium|Large)\b(\s*WMI)?\s*$/i, '');
+  n = n.replace(/\s*-?\s*\bWMI\s*$/i, '').replace(/[\s-]+$/, '').trim();
+  return n || String(summary || '').trim();
+}
+function cnGrupo(status) {
+  const s = String(status || '').trim().toLowerCase();
+  if (s === 'em andamento') return 'andamento';
+  if (s === 'tarefas pendentes' || s === 'escalado') return 'iniciar';
+  if (s.includes('aguardando')) return 'aguardando';
+  if (s === 'paused' || s === 'pausado') return 'pausado';
+  return 'outros';
+}
+function cnImpl(a) { return (!a || a === 'Yasmin') ? 'Sem implantador' : a; }
+function renderClientesNovos() {
+  const kpiEl = document.getElementById('cnKpis');
+  if (!kpiEl) return;
+  const all = (DATA.backlogNovo || []).map(e => ({ ...e, _impl: cnImpl(e.assignee), _g: cnGrupo(e.status) }));
+  const cnt = g => all.filter(e => e._g === g).length;
+  const atrasados = all.filter(e => e.statusPrazoType === 'overdue').length;
+  kpiEl.innerHTML = `
+    <div class="kpi-card"><div class="kpi-label">Clientes em implantação</div><div class="kpi-value text-gradient">${all.length}</div><div class="kpi-sub">Empresa nova · épicos em aberto</div></div>
+    <div class="kpi-card"><div class="kpi-label">Em andamento</div><div class="kpi-value" style="color:var(--color-blue-400)">${cnt('andamento')}</div><div class="kpi-sub">implantação ativa</div></div>
+    <div class="kpi-card"><div class="kpi-label">A iniciar</div><div class="kpi-value" style="color:var(--color-gray-300)">${cnt('iniciar')}</div><div class="kpi-sub">tarefas pendentes</div></div>
+    <div class="kpi-card"><div class="kpi-label">Pausados / Aguardando</div><div class="kpi-value" style="color:var(--color-warning)">${cnt('pausado') + cnt('aguardando')}</div><div class="kpi-sub">${cnt('pausado')} pausado(s) · ${cnt('aguardando')} aguardando cliente</div></div>
+    <div class="kpi-card"><div class="kpi-label">Prazo vencido</div><div class="kpi-value" style="color:var(--color-error)">${atrasados}</div><div class="kpi-sub">fora do prazo WMI</div></div>`;
+
+  const porImpl = {};
+  all.forEach(e => { porImpl[e._impl] = (porImpl[e._impl] || 0) + 1; });
+  const nomes = Object.keys(porImpl).sort((a, b) => (a === 'Sem implantador') - (b === 'Sem implantador') || porImpl[b] - porImpl[a] || a.localeCompare(b));
+  if (CN_FILTER !== 'Todos' && !porImpl[CN_FILTER]) CN_FILTER = 'Todos';
+  document.getElementById('cnFilter').innerHTML =
+    `<button class="cn-pill ${CN_FILTER === 'Todos' ? 'active' : ''}" data-impl="Todos">Todos<b>${all.length}</b></button>` +
+    nomes.map(n => `<button class="cn-pill ${CN_FILTER === n ? 'active' : ''}" data-impl="${cnEsc(n)}">${cnEsc(n)}<b>${porImpl[n]}</b></button>`).join('');
+  document.querySelectorAll('#cnFilter .cn-pill').forEach(b => b.onclick = () => { CN_FILTER = b.dataset.impl; renderClientesNovos(); });
+
+  const lista = CN_FILTER === 'Todos' ? all : all.filter(e => e._impl === CN_FILTER);
+  const cols = [
+    { g: 'andamento', t: 'Em andamento', c: 'var(--color-blue-400)' },
+    { g: 'iniciar', t: 'A iniciar', c: 'var(--color-gray-400)' },
+    { g: 'aguardando', t: 'Aguardando cliente', c: 'var(--color-warning)' },
+    { g: 'pausado', t: 'Pausado', c: 'var(--color-warning)' },
+    { g: 'outros', t: 'Outros status', c: 'var(--color-gray-500)' }
+  ];
+  const porteBadge = p => `<span class="badge badge-${p === 'Large' ? 'error' : p === 'Medium' ? 'warning' : p === 'Small' ? 'success' : 'neutral'}">${cnEsc(p)}</span>`;
+  const card = (e, cor) => `
+    <div class="cn-card" style="--cn-accent:${e.statusPrazoType === 'overdue' ? 'var(--color-error)' : cor}" title="${cnEsc(e.summary)}">
+      <div class="cn-top">
+        <div class="cn-name">${cnEsc(cnNome(e.summary))}</div>
+        <a class="cn-key" href="https://wmi-solutions.atlassian.net/browse/${cnEsc(e.key)}" target="_blank" rel="noopener">${cnEsc(e.key)}</a>
+      </div>
+      <div class="cn-impl">👤 ${cnEsc(e._impl)}</div>
+      <div class="cn-meta">${porteBadge(e.porte)}<span>${e.gasto}h / ${e.meta}h</span>${prazoBadge(e.statusPrazoType, e.statusPrazo)}</div>
+    </div>`;
+  document.getElementById('cnBoard').innerHTML = cols
+    .filter(c => c.g !== 'outros' || lista.some(e => e._g === 'outros'))
+    .map(c => {
+      const itens = lista.filter(e => e._g === c.g)
+        .sort((a, b) => (b.statusPrazoType === 'overdue') - (a.statusPrazoType === 'overdue') || (b.gasto || 0) - (a.gasto || 0));
+      return `<div class="cn-col">
+        <div class="cn-col-h" style="color:${c.c}"><span>${c.t}</span><span class="cn-col-count">${itens.length}</span></div>
+        ${itens.length ? itens.map(e => card(e, c.c)).join('') : '<div class="cn-empty">Nenhum cliente</div>'}
+      </div>`;
+    }).join('');
+}
 </script>
 </body>
 </html>
