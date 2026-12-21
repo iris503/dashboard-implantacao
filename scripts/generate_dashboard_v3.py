@@ -1079,6 +1079,58 @@ def apply_live_module_hours(tempo_rows: List[Dict]) -> Dict:
     return info
 
 
+def attach_golive_status(backlog_novo: List[Dict]) -> None:
+    """Aba Clientes Novos (ISOLADO): marca cada cliente novo em aberto como em producao ou nao.
+    Em producao = a tarefa filha "Go-live" (nao a "Suporte Pos Go-live") esta concluida no Jira.
+    Uma unica consulta JQL. Se falhar, os campos ficam None e nada mais e afetado."""
+    for e in backlog_novo:
+        e['emProducao'] = None
+        e['goLive'] = ''
+    keys = [e['key'] for e in backlog_novo if e.get('key')]
+    if not keys:
+        return
+    try:
+        client = JiraClient(
+            os.environ.get('JIRA_EMAIL'),
+            os.environ.get('JIRA_API_TOKEN'),
+            os.environ.get('JIRA_BASE_URL', 'https://wmi-solutions.atlassian.net'),
+        )
+        jql = 'parent in (' + ','.join(keys) + ') AND summary ~ "Go-live"'
+        found = {}
+        next_page_token = None
+        while True:
+            params = {'jql': jql, 'maxResults': 100, 'fields': 'summary,status,resolutiondate,parent'}
+            if next_page_token:
+                params['nextPageToken'] = next_page_token
+            resp = requests.get(f"{client.base_url}/rest/api/3/search/jql", headers=client.headers, params=params, timeout=30)
+            resp.raise_for_status()
+            data = resp.json()
+            for it in data.get('issues', []):
+                f = it.get('fields', {})
+                summ = (f.get('summary') or '').lower()
+                if 'pos go' in summ or 'p\u00f3s go' in summ or 'p\xc3\xb3s' in summ or 'suporte' in summ:
+                    continue
+                parent = (f.get('parent') or {}).get('key')
+                if not parent:
+                    continue
+                done = (f.get('status') or {}).get('statusCategory', {}).get('key') == 'done'
+                res = (f.get('resolutiondate') or '')[:10]
+                prev = found.get(parent)
+                if prev is None or (done and not prev[0]):
+                    found[parent] = (done, res if done else '')
+            next_page_token = data.get('nextPageToken')
+            if not next_page_token or not data.get('issues'):
+                break
+        for e in backlog_novo:
+            if e['key'] in found:
+                e['emProducao'] = found[e['key']][0]
+                e['goLive'] = found[e['key']][1]
+            else:
+                e['emProducao'] = False
+    except Exception as ex:
+        print(f"attach_golive_status: falha ao buscar go-live: {ex}", file=sys.stderr)
+
+
 def generate_dashboard_data(epics: List[Dict]) -> Dict:
     """Generate complete DATA object for dashboard"""
     today = datetime.now().strftime('%Y-%m-%d')
@@ -1155,6 +1207,10 @@ def generate_dashboard_data(epics: List[Dict]) -> Dict:
 
     # Generate backlog data
     backlog_data = generate_backlog_data(technicians, epics, today)
+    try:
+        attach_golive_status(backlog_data.get('backlogNovo', []))
+    except Exception as _ex:
+        print(f"attach_golive_status falhou: {_ex}", file=sys.stderr)
 
     return {
         'timestamp': timestamp,
