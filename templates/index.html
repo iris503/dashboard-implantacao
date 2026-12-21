@@ -285,7 +285,6 @@ tbody td{padding:0.75rem 1rem;color:var(--color-gray-300)}
 <div class="tab-panel" id="panel-clientesnovos">
   <div class="kpi-grid" id="cnKpis"></div>
   <div class="section-header"><div class="section-number">Implantador</div><h2>Clientes Novos em Implantação</h2></div>
-  <div class="cn-filter" id="cnFase"></div>
   <div class="cn-filter" id="cnFilter"></div>
   <div class="cn-board" id="cnBoard"></div>
 </div>
@@ -928,7 +927,6 @@ setInterval(loadData, 300000);
 
 // ─── Aba Clientes Novos (isolada: só lê DATA.backlogNovo) ───
 let CN_FILTER = 'Todos';
-let CN_FASE = 'Todos';
 function cnEsc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function cnNome(summary) {
   let n = String(summary || '').trim();
@@ -937,39 +935,33 @@ function cnNome(summary) {
   n = n.replace(/\s*-?\s*\bWMI\s*$/i, '').replace(/[\s-]+$/, '').trim();
   return n || String(summary || '').trim();
 }
-function cnGrupo(status) {
-  const s = String(status || '').trim().toLowerCase();
-  if (s === 'em andamento') return 'andamento';
-  if (s === 'tarefas pendentes' || s === 'escalado') return 'iniciar';
-  if (s.includes('aguardando')) return 'aguardando';
-  if (s === 'paused' || s === 'pausado') return 'pausado';
-  return 'outros';
-}
 function cnImpl(a) { return (!a || a === 'Yasmin') ? 'Sem implantador' : a; }
+// Coluna: Pausado e Aguardando cliente pelo status do Jira; os demais pela fase (go-live).
+// Se o dado de go-live não vier (falha na consulta), volta para Em andamento / A iniciar.
+function cnColuna(e, temFase) {
+  const s = String(e.status || '').trim().toLowerCase();
+  if (s === 'paused' || s === 'pausado') return 'pausado';
+  if (s.includes('aguardando')) return 'aguardando';
+  if (temFase) return e.emProducao === true ? 'producao' : 'pre';
+  if (s === 'em andamento') return 'andamento';
+  return 'iniciar';
+}
 function renderClientesNovos() {
   const kpiEl = document.getElementById('cnKpis');
   if (!kpiEl) return;
-  const base = (DATA.backlogNovo || []).map(e => ({ ...e, _impl: cnImpl(e.assignee), _g: cnGrupo(e.status) }));
-  const temFase = base.some(e => e.emProducao === true || e.emProducao === false);
-  const nProd = base.filter(e => e.emProducao === true).length;
-  const nPre = base.filter(e => e.emProducao === false).length;
-  if (!temFase) CN_FASE = 'Todos';
-  const all = CN_FASE === 'producao' ? base.filter(e => e.emProducao === true)
-            : CN_FASE === 'pre' ? base.filter(e => e.emProducao === false) : base;
-  const faseEl = document.getElementById('cnFase');
-  if (faseEl) {
-    faseEl.innerHTML = temFase ? `<span class="cn-fase-label">Fase</span>` +
-      `<button class="cn-pill ${CN_FASE === 'Todos' ? 'active' : ''}" data-fase="Todos">Todos<b>${base.length}</b></button>` +
-      `<button class="cn-pill ${CN_FASE === 'producao' ? 'active' : ''}" data-fase="producao">🟢 Em produção<b>${nProd}</b></button>` +
-      `<button class="cn-pill ${CN_FASE === 'pre' ? 'active' : ''}" data-fase="pre">⏳ Pré go-live<b>${nPre}</b></button>` : '';
-    faseEl.querySelectorAll('.cn-pill').forEach(b => b.onclick = () => { CN_FASE = b.dataset.fase; renderClientesNovos(); });
-  }
+  const src = DATA.backlogNovo || [];
+  const temFase = src.some(e => e.emProducao === true || e.emProducao === false);
+  const all = src.map(e => ({ ...e, _impl: cnImpl(e.assignee), _g: cnColuna(e, temFase) }));
   const cnt = g => all.filter(e => e._g === g).length;
   const atrasados = all.filter(e => e.statusPrazoType === 'overdue').length;
+  const k2 = temFase ? ['Em produção', 'producao', 'var(--color-success)', 'já operando com o Autolac']
+                     : ['Em andamento', 'andamento', 'var(--color-blue-400)', 'implantação ativa'];
+  const k3 = temFase ? ['Pré go-live', 'pre', 'var(--color-blue-400)', 'ainda não entraram em produção']
+                     : ['A iniciar', 'iniciar', 'var(--color-gray-300)', 'tarefas pendentes'];
   kpiEl.innerHTML = `
-    <div class="kpi-card"><div class="kpi-label">Clientes em implantação</div><div class="kpi-value text-gradient">${all.length}</div><div class="kpi-sub">${temFase ? `${nProd} em produção · ${nPre} pré go-live` : 'Empresa nova · épicos em aberto'}</div></div>
-    <div class="kpi-card"><div class="kpi-label">Em andamento</div><div class="kpi-value" style="color:var(--color-blue-400)">${cnt('andamento')}</div><div class="kpi-sub">implantação ativa</div></div>
-    <div class="kpi-card"><div class="kpi-label">A iniciar</div><div class="kpi-value" style="color:var(--color-gray-300)">${cnt('iniciar')}</div><div class="kpi-sub">tarefas pendentes</div></div>
+    <div class="kpi-card"><div class="kpi-label">Clientes em implantação</div><div class="kpi-value text-gradient">${all.length}</div><div class="kpi-sub">Empresa nova · épicos em aberto</div></div>
+    <div class="kpi-card"><div class="kpi-label">${k2[0]}</div><div class="kpi-value" style="color:${k2[2]}">${cnt(k2[1])}</div><div class="kpi-sub">${k2[3]}</div></div>
+    <div class="kpi-card"><div class="kpi-label">${k3[0]}</div><div class="kpi-value" style="color:${k3[2]}">${cnt(k3[1])}</div><div class="kpi-sub">${k3[3]}</div></div>
     <div class="kpi-card"><div class="kpi-label">Pausados / Aguardando</div><div class="kpi-value" style="color:var(--color-warning)">${cnt('pausado') + cnt('aguardando')}</div><div class="kpi-sub">${cnt('pausado')} pausado(s) · ${cnt('aguardando')} aguardando cliente</div></div>
     <div class="kpi-card"><div class="kpi-label">Prazo vencido</div><div class="kpi-value" style="color:var(--color-error)">${atrasados}</div><div class="kpi-sub">fora do prazo WMI</div></div>`;
 
@@ -983,12 +975,16 @@ function renderClientesNovos() {
   document.querySelectorAll('#cnFilter .cn-pill').forEach(b => b.onclick = () => { CN_FILTER = b.dataset.impl; renderClientesNovos(); });
 
   const lista = CN_FILTER === 'Todos' ? all : all.filter(e => e._impl === CN_FILTER);
-  const cols = [
+  const cols = temFase ? [
+    { g: 'producao', t: '🟢 Em produção', c: 'var(--color-success)' },
+    { g: 'pre', t: '⏳ Pré go-live', c: 'var(--color-blue-400)' },
+    { g: 'aguardando', t: 'Aguardando cliente', c: 'var(--color-warning)' },
+    { g: 'pausado', t: 'Pausado', c: 'var(--color-warning)' }
+  ] : [
     { g: 'andamento', t: 'Em andamento', c: 'var(--color-blue-400)' },
     { g: 'iniciar', t: 'A iniciar', c: 'var(--color-gray-400)' },
     { g: 'aguardando', t: 'Aguardando cliente', c: 'var(--color-warning)' },
-    { g: 'pausado', t: 'Pausado', c: 'var(--color-warning)' },
-    { g: 'outros', t: 'Outros status', c: 'var(--color-gray-500)' }
+    { g: 'pausado', t: 'Pausado', c: 'var(--color-warning)' }
   ];
   const porteBadge = p => `<span class="badge badge-${p === 'Large' ? 'error' : p === 'Medium' ? 'warning' : p === 'Small' ? 'success' : 'neutral'}">${cnEsc(p)}</span>`;
   const card = (e, cor) => `
@@ -998,13 +994,10 @@ function renderClientesNovos() {
         <a class="cn-key" href="https://wmi-solutions.atlassian.net/browse/${cnEsc(e.key)}" target="_blank" rel="noopener">${cnEsc(e.key)}</a>
       </div>
       <div class="cn-impl">👤 ${cnEsc(e._impl)}</div>
-      ${e.emProducao === true ? `<div style="margin-top:0.35rem"><span class="cn-prod on">🟢 Em produção${e.goLive ? ' desde ' + e.goLive.split('-').reverse().join('/') : ''}</span></div>`
-        : e.emProducao === false ? `<div style="margin-top:0.35rem"><span class="cn-prod off">⏳ Pré go-live</span></div>` : ''}
-      <div class="cn-meta">${porteBadge(e.porte)}<span>${e.gasto}h / ${e.meta}h</span>${prazoBadge(e.statusPrazoType, e.statusPrazo)}</div>
+      ${e.emProducao === true && e.goLive ? `<div style="margin-top:0.35rem"><span class="cn-prod on">Go-live em ${e.goLive.split('-').reverse().join('/')}</span></div>` : ''}
+      <div class="cn-meta">${porteBadge(e.porte)}<span>${e.gasto}h / ${e.meta}h</span>${prazoBadge(e.statusPrazoType, e.statusPrazo)}${(e._g === 'producao' || e._g === 'pre') ? `<span title="Status do épico no Jira">· ${cnEsc(e.status)}</span>` : ''}</div>
     </div>`;
-  document.getElementById('cnBoard').innerHTML = cols
-    .filter(c => c.g !== 'outros' || lista.some(e => e._g === 'outros'))
-    .map(c => {
+  document.getElementById('cnBoard').innerHTML = cols.map(c => {
       const itens = lista.filter(e => e._g === c.g)
         .sort((a, b) => (b.statusPrazoType === 'overdue') - (a.statusPrazoType === 'overdue') || (b.gasto || 0) - (a.gasto || 0));
       return `<div class="cn-col">
