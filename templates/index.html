@@ -192,6 +192,10 @@ tbody td{padding:0.75rem 1rem;color:var(--color-gray-300)}
 .cn-key{font-family:monospace;font-size:0.6rem;color:var(--color-blue-400);text-decoration:none;white-space:nowrap}
 .cn-impl{font-size:0.7rem;color:var(--color-gray-300);margin-top:0.3rem}
 .cn-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:0.45rem;font-size:0.65rem;color:var(--color-gray-400)}
+.cn-fase-label{font-size:0.65rem;color:var(--color-gray-500);text-transform:uppercase;letter-spacing:0.1em;align-self:center;margin-right:0.25rem;min-width:84px}
+.cn-prod{font-size:0.62rem;font-weight:600;padding:2px 7px;border-radius:999px}
+.cn-prod.on{background:var(--color-success-light);color:#6EE7B7;border:1px solid rgba(16,185,129,0.25)}
+.cn-prod.off{background:rgba(255,255,255,0.05);color:var(--color-gray-300);border:1px solid var(--glass-border)}
 .cn-empty{font-size:0.7rem;color:var(--color-gray-500);padding:0.5rem 0.25rem}
 </style>
 </head>
@@ -281,6 +285,7 @@ tbody td{padding:0.75rem 1rem;color:var(--color-gray-300)}
 <div class="tab-panel" id="panel-clientesnovos">
   <div class="kpi-grid" id="cnKpis"></div>
   <div class="section-header"><div class="section-number">Implantador</div><h2>Clientes Novos em Implantação</h2></div>
+  <div class="cn-filter" id="cnFase"></div>
   <div class="cn-filter" id="cnFilter"></div>
   <div class="cn-board" id="cnBoard"></div>
 </div>
@@ -923,6 +928,7 @@ setInterval(loadData, 300000);
 
 // ─── Aba Clientes Novos (isolada: só lê DATA.backlogNovo) ───
 let CN_FILTER = 'Todos';
+let CN_FASE = 'Todos';
 function cnEsc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function cnNome(summary) {
   let n = String(summary || '').trim();
@@ -943,11 +949,25 @@ function cnImpl(a) { return (!a || a === 'Yasmin') ? 'Sem implantador' : a; }
 function renderClientesNovos() {
   const kpiEl = document.getElementById('cnKpis');
   if (!kpiEl) return;
-  const all = (DATA.backlogNovo || []).map(e => ({ ...e, _impl: cnImpl(e.assignee), _g: cnGrupo(e.status) }));
+  const base = (DATA.backlogNovo || []).map(e => ({ ...e, _impl: cnImpl(e.assignee), _g: cnGrupo(e.status) }));
+  const temFase = base.some(e => e.emProducao === true || e.emProducao === false);
+  const nProd = base.filter(e => e.emProducao === true).length;
+  const nPre = base.filter(e => e.emProducao === false).length;
+  if (!temFase) CN_FASE = 'Todos';
+  const all = CN_FASE === 'producao' ? base.filter(e => e.emProducao === true)
+            : CN_FASE === 'pre' ? base.filter(e => e.emProducao === false) : base;
+  const faseEl = document.getElementById('cnFase');
+  if (faseEl) {
+    faseEl.innerHTML = temFase ? `<span class="cn-fase-label">Fase</span>` +
+      `<button class="cn-pill ${CN_FASE === 'Todos' ? 'active' : ''}" data-fase="Todos">Todos<b>${base.length}</b></button>` +
+      `<button class="cn-pill ${CN_FASE === 'producao' ? 'active' : ''}" data-fase="producao">🟢 Em produção<b>${nProd}</b></button>` +
+      `<button class="cn-pill ${CN_FASE === 'pre' ? 'active' : ''}" data-fase="pre">⏳ Pré go-live<b>${nPre}</b></button>` : '';
+    faseEl.querySelectorAll('.cn-pill').forEach(b => b.onclick = () => { CN_FASE = b.dataset.fase; renderClientesNovos(); });
+  }
   const cnt = g => all.filter(e => e._g === g).length;
   const atrasados = all.filter(e => e.statusPrazoType === 'overdue').length;
   kpiEl.innerHTML = `
-    <div class="kpi-card"><div class="kpi-label">Clientes em implantação</div><div class="kpi-value text-gradient">${all.length}</div><div class="kpi-sub">Empresa nova · épicos em aberto</div></div>
+    <div class="kpi-card"><div class="kpi-label">Clientes em implantação</div><div class="kpi-value text-gradient">${all.length}</div><div class="kpi-sub">${temFase ? `${nProd} em produção · ${nPre} pré go-live` : 'Empresa nova · épicos em aberto'}</div></div>
     <div class="kpi-card"><div class="kpi-label">Em andamento</div><div class="kpi-value" style="color:var(--color-blue-400)">${cnt('andamento')}</div><div class="kpi-sub">implantação ativa</div></div>
     <div class="kpi-card"><div class="kpi-label">A iniciar</div><div class="kpi-value" style="color:var(--color-gray-300)">${cnt('iniciar')}</div><div class="kpi-sub">tarefas pendentes</div></div>
     <div class="kpi-card"><div class="kpi-label">Pausados / Aguardando</div><div class="kpi-value" style="color:var(--color-warning)">${cnt('pausado') + cnt('aguardando')}</div><div class="kpi-sub">${cnt('pausado')} pausado(s) · ${cnt('aguardando')} aguardando cliente</div></div>
@@ -957,7 +977,7 @@ function renderClientesNovos() {
   all.forEach(e => { porImpl[e._impl] = (porImpl[e._impl] || 0) + 1; });
   const nomes = Object.keys(porImpl).sort((a, b) => (a === 'Sem implantador') - (b === 'Sem implantador') || porImpl[b] - porImpl[a] || a.localeCompare(b));
   if (CN_FILTER !== 'Todos' && !porImpl[CN_FILTER]) CN_FILTER = 'Todos';
-  document.getElementById('cnFilter').innerHTML =
+  document.getElementById('cnFilter').innerHTML = `<span class="cn-fase-label">Implantador</span>` +
     `<button class="cn-pill ${CN_FILTER === 'Todos' ? 'active' : ''}" data-impl="Todos">Todos<b>${all.length}</b></button>` +
     nomes.map(n => `<button class="cn-pill ${CN_FILTER === n ? 'active' : ''}" data-impl="${cnEsc(n)}">${cnEsc(n)}<b>${porImpl[n]}</b></button>`).join('');
   document.querySelectorAll('#cnFilter .cn-pill').forEach(b => b.onclick = () => { CN_FILTER = b.dataset.impl; renderClientesNovos(); });
@@ -978,6 +998,8 @@ function renderClientesNovos() {
         <a class="cn-key" href="https://wmi-solutions.atlassian.net/browse/${cnEsc(e.key)}" target="_blank" rel="noopener">${cnEsc(e.key)}</a>
       </div>
       <div class="cn-impl">👤 ${cnEsc(e._impl)}</div>
+      ${e.emProducao === true ? `<div style="margin-top:0.35rem"><span class="cn-prod on">🟢 Em produção${e.goLive ? ' desde ' + e.goLive.split('-').reverse().join('/') : ''}</span></div>`
+        : e.emProducao === false ? `<div style="margin-top:0.35rem"><span class="cn-prod off">⏳ Pré go-live</span></div>` : ''}
       <div class="cn-meta">${porteBadge(e.porte)}<span>${e.gasto}h / ${e.meta}h</span>${prazoBadge(e.statusPrazoType, e.statusPrazo)}</div>
     </div>`;
   document.getElementById('cnBoard').innerHTML = cols
